@@ -50,7 +50,7 @@ Options are case-insensitive and short ones may be grouped (`-ah`).
 
 | Option | Meaning |
 | --- | --- |
-| `-a` | include A: and B: in the default scan |
+| `-a` | include the floppy drives (A: and B:) in the default scan |
 | `-h` | human-readable sizes (KiB, MiB, GiB) |
 | `-k` | sizes in 1 KiB blocks (the default) |
 | `-?`, `--help` | show help |
@@ -64,6 +64,14 @@ With no operands, `df` reports every drive from C: up to DOS's last
 drive (from A: with `-a`), skipping letters that are not in use. With
 operands, it reports exactly the drives they name, in order, one row
 each, and A: or B: is queried if named.
+
+On a machine with one floppy drive, DOS makes B: a second letter for
+A:'s drive and asks for a diskette swap (`Insert diskette for drive
+B:`) when the other letter is used. `df -a` reports such a drive once,
+under the letter DOS currently has it as (normally A:), and does not
+query the other letter, so it never causes that prompt. With two
+floppy drives both are reported. A named `df b:` always queries B:,
+prompt included.
 
 An operand selects a drive: `C:`, `C:\FOO\BAR` and `C:FOO` mean C:, and
 `.` or any path without a drive means the current drive. The rest of
@@ -125,6 +133,11 @@ operands are still processed.
   handles critical errors only during each query; at any other time,
   such as writing the report to a floppy, DOS prompts as usual. DOS 2.x
   has no Fail answer, so there df leaves critical errors to DOS.
+- The one-floppy check asks DOS for its logical drive map (INT 21h
+  AX=440Eh), which is DOS 3.2 and later, and is made for A: and B:
+  only. On older DOS, or when DOS gives no clear answer, `df -a`
+  queries both letters as before; second letters made with
+  `DRIVER.SYS` at C: or later are not detected.
 - No labels, filesystem types or per-directory usage.
 
 ## Files
@@ -138,6 +151,7 @@ operands are still processed.
 - `tests/test_*.c`: host unit tests (DOS calls mocked in `test_df.c`)
 - `tests/run.sh`: DOS tests, run under DOSBox-X
 - `tests/int24.c`: DOS test of the critical-error handler
+- `tests/owner.c`: DOS test of the logical drive map call
 - `docs/DESIGN.md`: the design
 - `Makefile`: Open Watcom and libc16 build
 - `scripts/fetch-libc16`: downloads the pinned libc16 release ZIP,

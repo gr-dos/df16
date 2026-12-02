@@ -43,6 +43,8 @@ Report disk space for DOS drives.
   --           end option processing
 ```
 
+With `-a`, a floppy drive that has both letters is reported once (4.6).
+
 Option parsing is case-insensitive (`-H`, `--VERSION`, etc.). `-h` **always** means human-readable; it is **not** a help alias. `-?` and `--help` provide help.
 
 `-h` and `-k` are mutually overriding formatting choices; the last one supplied wins. Short options may be grouped (for example, `-ah`). Unknown options and missing/invalid operands are usage errors.
@@ -95,7 +97,7 @@ For drive indexes `2` through `min(count, 26)-1` (C: onward), attempt the free-s
 
 ### 4.3 `-a` and explicit operands
 
-With `-a` and no operands, scan A: through the upper bound, accepting that empty floppy drives may fail or take time (see 4.5).
+With `-a` and no operands, scan A: through the upper bound, accepting that empty floppy drives may fail or take time (see 4.5), but leave out a floppy letter that is only an inactive second letter for a drive (see 4.6).
 
 For explicitly requested drives, query exactly those drives, including A: or B:. Do not perform a preliminary media probe that would duplicate accesses.
 
@@ -112,6 +114,24 @@ On DOS 3.0 and later, `dos_query` installs its own `INT 24h` handler (with `INT 
 Critical errors outside a query, such as writing the report to a floppy, still reach the previous handler. If df is ended during a query (Ctrl-Break), DOS restores `INT 24h` from the PSP. DOS 2.x has no Fail answer, so there the handler is not installed and DOS's own handling applies.
 
 DOSBox-X never raises a critical error for its drives, so the DOS tests (`tests/int24.c`) check the handler by raising `INT 24h` directly and check that `dos_query` leaves the vector as it found it; the no-prompt behaviour itself is checked on real hardware (9.3).
+
+### 4.6 One floppy drive with two letters
+
+On a machine with one floppy drive, DOS gives the drive both A: and B:. One letter at a time is active; using the other makes DOS print `Insert diskette for drive B: and press any key when ready`, wait for a key and switch the active letter. A scan that queried both letters would stop at that prompt and then report the same disk twice.
+
+Before querying A: or B: in a `-a` scan, df asks DOS for the logical drive map, `INT 21h AX=440Eh` with `BL` = drive (1 for A:). It returns `AL=0` if the device has only one letter, otherwise the active letter (1 for A:); it fails with carry set for an unused letter, a redirected drive or a driver without the call. It is a request to the device driver and does not access the disk.
+
+| Answer for the letter | Scan |
+| --- | --- |
+| `AL` is this letter, or `AL=0` | query it |
+| `AL` is another letter | skip it: that letter has the drive |
+| carry set, or DOS before 3.2 (call not made) | query it, as before |
+
+So the drive is reported once, under its active letter. That is normally A:; if B: was used last, it is B:, because querying A: is then what would prompt. A letter is left out only on DOS's positive statement that another letter has its device, so a second physical drive, a redirected B: or an independently mapped B: is still queried. If the active letter's drive is empty, the other letter is not tried.
+
+The check applies to the scan only, and only to A: and B:. A named `B:` is queried without consulting the map, so DOS's diskette swap works as usual. Second letters created with `DRIVER.SYS` at C: or later are not looked for, which keeps the default scan exactly as it was. The BIOS equipment word (`INT 11h`) was considered as a fallback for DOS before 3.2, but it counts drives the BIOS knows rather than what DOS has mapped to B:, so it cannot rule out a redirected or driver-supplied B:; without the map, df queries both letters.
+
+DOSBox-X answers `AX=440Eh` as DOS does (with only A: mounted, B: maps to A:; with both mounted, each maps to itself), which the DOS tests check with `tests/owner.c` in a one-floppy and a two-floppy run. It never prompts for a diskette swap, so the absence of the prompt is checked on real hardware (9.3).
 
 ## 5. Disk-space API
 
@@ -191,7 +211,7 @@ Check output errors (including a failed final `fflush(stdout)`) and return 2 if 
 Keep DOS-specific calls isolated from portable logic:
 
 - `src/main.c`: command-line parsing, drive selection, output, exit codes.
-- `src/drives.c` / `.h`: current-drive lookup, drive upper bound, free-space query via DOS interrupt.
+- `src/drives.c` / `.h`: current-drive lookup, drive upper bound, logical drive map, free-space query via DOS interrupt.
 - `src/format.c` / `.h`: capacity formatting, percent calculation, column layout.
 
 The precise file split may be adjusted to keep the implementation small. Avoid introducing a framework or dynamic allocation without need.
@@ -210,6 +230,7 @@ Test portable parsing and formatting independently of DOS:
 - Capacity arithmetic near 16-bit and 32-bit boundaries, zero capacity, invalid cluster counts.
 - Human-readable unit transitions and percentage rounding.
 - Default scan starts at drive index 2; `-a` starts at index 0.
+- `-a` with one floppy drive (either letter active), two floppy drives, and no answer from the drive map; a named `B:` is queried regardless.
 
 ### 9.2 DOSBox-X / DOSEMU2 integration tests
 
@@ -228,6 +249,8 @@ Test portable parsing and formatting independently of DOS:
 - Run `DF -H` and inspect output on an 80-column display.
 - Optionally run `DF A:` with a known-good floppy to validate explicit floppy support.
 - Run `DF A:` and `DF -A` with no floppy inserted; confirm there is no `Abort, Retry, Fail?` prompt, `DF A:` reports A: as not ready with `ERRORLEVEL` 1, and `DF -A` skips A: and reports the other drives.
+- On a machine with one floppy drive (julian, an IBM PS/2 Model 50): run `DF -A` and `DF -A -H`; confirm A: is reported once, B: is not, and there is no `Insert diskette for drive B:` prompt. Run `DF B:`; confirm DOS prompts for the swap and B: is reported. Then run `DF -A` again; confirm the drive is reported once, as B:, without a prompt.
+- On a machine with two floppy drives, run `DF -A`; confirm both A: and B: are reported.
 - Confirm clean execution on the NuXT NEC V20 and MS-DOS 6.22.
 
 ## 10. Acceptance criteria
@@ -236,7 +259,7 @@ The MVP is ready when:
 
 1. A working 8086-compatible `DF.EXE` builds with Open Watcom.
 2. Bare `DF` lists available drives from C: onward without querying A: or B:.
-3. `DF -A` includes A: and B:, and `DF A:` explicitly queries A:.
+3. `DF -A` includes A: and B: (a single floppy drive once, under its active letter), and `DF A:` explicitly queries A:.
 4. `DF .`, `DF C:`, and `DF C:\\FOO\\BAR` select the expected drive.
 5. `-h`, `-k`, `-?`, `--help`, `--version`, and case-insensitive variants behave as documented.
 6. Capacity calculations and exit codes pass automated tests.
