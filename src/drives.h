@@ -13,6 +13,13 @@ int dos_current_drive(void);
  * unused. */
 int dos_drive_count(void);
 
+/* AX=440Eh: the drive whose letter is the active one for this drive's
+ * device, when the device has more than one letter (B: on a machine
+ * with one floppy drive: see drives.c).  -1 if the device has only this
+ * letter or DOS cannot say (before DOS 3.2, a redirected drive, no such
+ * drive).  Does not access the disk. */
+int dos_drive_owner(int drive);
+
 /* AH=36h: free-space query.  0 on success, -1 if DOS reports the drive
  * invalid or not ready (AX=FFFFh).  On DOS 3.0 and later, a critical
  * error during the query is answered Fail instead of prompting (see

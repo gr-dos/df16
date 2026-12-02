@@ -22,6 +22,21 @@ static void put_row(struct report *r, int drive, const struct diskfree *df)
     put(r->out, line, "\n", NULL);
 }
 
+/*
+ * Whether a floppy letter is an inactive second letter for a drive
+ * that another letter currently has: B: on a machine with one floppy
+ * drive, or A: there after B: was last used.  Querying it would make
+ * DOS ask for a diskette swap and then report the same disk again, so
+ * the scan reports the drive once, under its active letter.  When DOS
+ * cannot say, the letter is queried as usual.
+ */
+static int second_letter(const struct df_ops *ops, int drive)
+{
+    int owner = ops->drive_owner(drive);
+
+    return owner >= 0 && owner != drive;
+}
+
 int df_run(const struct options *o, int argc, char **argv,
            const struct df_ops *ops, FILE *out, FILE *err)
 {
@@ -62,9 +77,12 @@ int df_run(const struct options *o, int argc, char **argv,
             last = 26;
         /* Never query A: or B: without -a: probing an empty floppy
          * drive is slow and noisy. */
-        for (drive = SCAN_FIRST(o); drive < last; drive++)
+        for (drive = SCAN_FIRST(o); drive < last; drive++) {
+            if (drive < 2 && second_letter(ops, drive))
+                continue;
             if (ops->query(drive, &df) == 0)
                 put_row(&r, drive, &df);
+        }
         if (r.rows == 0) {
             fputs("df: no drives found\n", err);
             rc = RC_FAIL;

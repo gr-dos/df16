@@ -31,17 +31,18 @@ void __interrupt __far dos_fail_handler(struct isr_regs r)
     r.ax = (r.ax & 0xff00) | FAIL;
 }
 
-static int dos_major(void)
+/* The DOS version as major * 100 + minor: 320 for DOS 3.20. */
+static int dos_version(void)
 {
-    static int major = -1;
+    static int version = -1;
     union REGS r;
 
-    if (major < 0) {
+    if (version < 0) {
         r.x.ax = 0x3000;
         int86(0x21, &r, &r);
-        major = r.h.al;
+        version = r.h.al * 100 + r.h.ah;
     }
-    return major;
+    return version;
 }
 
 int dos_current_drive(void)
@@ -63,11 +64,40 @@ int dos_drive_count(void)
     return r.h.al;
 }
 
+/*
+ * Logical drive map (AX=440Eh, DOS 3.2 and later).  One block device
+ * can have several drive letters, of which one at a time is active:
+ * the usual case is a machine with one floppy drive, where DOS makes
+ * B: a second letter for A:'s drive.  Using a letter that is not the
+ * active one makes DOS ask "Insert diskette for drive B: and press any
+ * key when ready" and then make that letter the active one.
+ *
+ * The call returns AL=0 if the device has only one letter, otherwise
+ * the active letter (1 for A:).  It asks the device driver, not the
+ * medium, so it does not touch the disk.  It fails (carry set) for a
+ * letter that is not in use, for a redirected (network) drive and for
+ * a driver without the call; before DOS 3.2 it does not exist and is
+ * not attempted.  Anything but a clear answer is reported as -1.
+ */
+int dos_drive_owner(int drive)
+{
+    union REGS r;
+
+    if (dos_version() < 320)
+        return -1;
+    r.x.ax = 0x440e;
+    r.x.bx = (unsigned)(drive + 1);
+    int86(0x21, &r, &r);
+    if (r.x.cflag || r.h.al == 0 || r.h.al > 26)
+        return -1;
+    return r.h.al - 1;
+}
+
 int dos_query(int drive, struct diskfree *df)
 {
     union REGS r;
     dos_isr saved = 0;
-    int fail = dos_major() >= 3;
+    int fail = dos_version() >= 300;
 
     if (fail) {
         saved = dos_get_vector(CRITICAL_ERROR);

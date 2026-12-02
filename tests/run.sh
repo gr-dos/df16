@@ -19,10 +19,17 @@
 # src/drives.c, which df's own steps cannot reach because DOSBox-X never
 # raises a critical error for its drives.
 #
+# OWNER.EXE (tests/owner.c) prints what DOS's logical drive map says of
+# the floppy letters.  DOSBox-X answers as DOS does on real hardware:
+# with only A: mounted, B: is a second letter for A:'s drive.  (It does
+# not go on to ask for a diskette swap; an unmounted B: just fails.)  A
+# second DOSBox-X run (steps2.bat) has both A: and B: mounted.
+#
 # To add a test: add a step to steps.bat (command, then "call rc N")
 # and the matching rc/expect/check lines below.
 #
-# Usage: tests/run.sh [path/to/df.exe [path/to/int24.exe]]
+# Usage: tests/run.sh [path/to/df.exe [path/to/int24.exe
+#                     [path/to/owner.exe]]]
 # Environment: DOSBOX (default dosbox-x), KEEP=1 to keep the work
 #              directory.
 
@@ -31,11 +38,13 @@ set -u
 top=$(cd "$(dirname "$0")/.." && pwd)
 exe=${1:-$top/df.exe}
 int24=${2:-$top/build/int24.exe}
+owner=${3:-$top/build/owner.exe}
 DOSBOX=${DOSBOX:-dosbox-x}
 
 command -v "$DOSBOX" >/dev/null || { echo "$DOSBOX not found" >&2; exit 2; }
 [ -f "$exe" ] || { echo "$exe not found" >&2; exit 2; }
 [ -f "$int24" ] || { echo "$int24 not found" >&2; exit 2; }
+[ -f "$owner" ] || { echo "$owner not found" >&2; exit 2; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/dosdf.XXXXXX")
 pass=0
@@ -47,9 +56,10 @@ export LC_ALL
 # fixtures
 
 cd "$work" || exit 2
-mkdir c d a
+mkdir c d a b
 cp "$exe" c/df.exe
 cp "$int24" c/int24.exe
+cp "$owner" c/owner.exe
 
 cat > c/rc.bat <<'EOS'
 @echo off
@@ -135,6 +145,24 @@ call rc 29
 rem --- critical-error handler
 int24 >o30.txt
 call rc 30
+rem --- logical drive map, one floppy drive
+owner abcy >o31.txt
+call rc 31
+EOS
+
+cat > c/steps2.bat <<'EOS'
+@echo off
+rem --- two floppy drives
+owner abcy >o32.txt
+call rc 32
+df -a >o33.txt
+call rc 33
+df -ah >o34.txt
+call rc 34
+df b: >o35.txt
+call rc 35
+df >o36.txt
+call rc 36
 EOS
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
@@ -143,6 +171,14 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
     -c "mount c \"$work/c\"" -c "mount d \"$work/d\"" \
     -c "mount a \"$work/a\" -t floppy" -c "c:" \
     -c "steps.bat" -c "exit" >dosbox.log 2>&1
+
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
+    "$DOSBOX" -defaultconf -silent -nogui -nomenu \
+    -set "cpu cycles=max" \
+    -c "mount c \"$work/c\"" -c "mount d \"$work/d\"" \
+    -c "mount a \"$work/a\" -t floppy" \
+    -c "mount b \"$work/b\" -t floppy" -c "c:" \
+    -c "steps2.bat" -c "exit" >dosbox2.log 2>&1
 
 cd c || exit 2
 
@@ -259,6 +295,7 @@ check "step 1: lines end in CR LF" \
 rc 2 0
 rows 2 0
 first 2 ACD
+without 2 B
 rc 3 0
 same 3 2
 rc 4 0
@@ -329,6 +366,35 @@ rc 30 0
 expect 30 <<EOF
 ok 8
 EOF
+
+# logical drive map: with one floppy drive, B: is A:'s drive
+rc 31 0
+expect 31 <<EOF
+A=A
+B=A
+C=-
+Y=-
+EOF
+
+# two floppy drives: each has its own letter, and -a reports both
+rc 32 0
+expect 32 <<EOF
+A=A
+B=B
+C=-
+Y=-
+EOF
+rc 33 0
+rows 33 0
+first 33 ABCD
+rc 34 0
+rows 34 1
+first 34 ABCD
+rc 35 0
+rows 35 0
+letters 35 B
+rc 36 0
+same 36 1
 
 # ------------------------------------------------------------------
 

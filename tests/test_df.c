@@ -10,6 +10,8 @@
 static int present[26];
 static int count;           /* AH=0Eh result */
 static int current;         /* AH=19h result */
+static int owner[26];       /* AX=440Eh result: owning drive or -1 */
+static int nowner[26];      /* AX=440Eh calls per drive */
 static int queried[26];     /* AH=36h calls per drive */
 static int nqueries;
 static int order[64];       /* drives in query order */
@@ -25,6 +27,12 @@ static int mock_count(void)
 {
     ncount++;
     return count;
+}
+
+static int mock_owner(int drive)
+{
+    nowner[drive]++;
+    return owner[drive];
 }
 
 static int mock_query(int drive, struct diskfree *df)
@@ -45,7 +53,9 @@ static int mock_query(int drive, struct diskfree *df)
     return 0;
 }
 
-static const struct df_ops ops = { mock_current, mock_count, mock_query };
+static const struct df_ops ops = {
+    mock_current, mock_count, mock_owner, mock_query
+};
 
 static struct options o;
 static char *args[16];
@@ -53,9 +63,14 @@ static char out[2048];
 
 static void reset(void)
 {
+    int i;
+
     memset(present, 0, sizeof present);
     memset(queried, 0, sizeof queried);
     memset(order, 0, sizeof order);
+    memset(nowner, 0, sizeof nowner);
+    for (i = 0; i < 26; i++)
+        owner[i] = -1;
     nqueries = ncurrent = ncount = 0;
     count = 5;
     current = 2;
@@ -155,6 +170,73 @@ int main(void)
     present[0] = 0;
     CHECK(run("-AH", NULL) == RC_OK);
     CHECK(queried[0] == 1);
+
+    /* one floppy drive, A: active: -a reports it once and never
+     * queries B:, which would ask for a diskette swap */
+    reset();
+    owner[0] = owner[1] = 0;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(queried[0] == 1 && queried[1] == 0 && queried[2] == 1);
+    CHECK(strcmp(out, HDR ROW("A") ROW("C")) == 0);
+    reset();
+    owner[0] = owner[1] = 0;
+    CHECK(run("-ah", NULL) == RC_OK);
+    CHECK(queried[0] == 1 && queried[1] == 0);
+    /* ... B: active (it was used last): reported as B:, A: not queried */
+    reset();
+    owner[0] = owner[1] = 1;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(queried[0] == 0 && queried[1] == 1);
+    CHECK(strcmp(out, HDR ROW("B") ROW("C")) == 0);
+    /* ... and nothing in the drive: no fallback to the other letter */
+    reset();
+    owner[0] = owner[1] = 0;
+    present[0] = 0;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(queried[0] == 1 && queried[1] == 0);
+    CHECK(strcmp(out, HDR ROW("C")) == 0);
+
+    /* two floppy drives: each letter is its own owner */
+    reset();
+    owner[0] = 0;
+    owner[1] = 1;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(strcmp(out, HDR ROW("A") ROW("B") ROW("C")) == 0);
+
+    /* detection unsupported or failed (-1, the reset state): A: and B:
+     * are both queried, as before; so too if only one is unknown */
+    reset();
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(nowner[0] == 1 && nowner[1] == 1);
+    CHECK(queried[0] == 1 && queried[1] == 1);
+    reset();
+    owner[0] = 0;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(queried[0] == 1 && queried[1] == 1);
+
+    /* the map is consulted for A: and B: only: a later letter is
+     * queried whatever DOS says of it, and a plain scan never asks */
+    reset();
+    present[3] = 1;
+    owner[3] = 2;
+    CHECK(run("-a", NULL) == RC_OK);
+    CHECK(nowner[2] == 0 && nowner[3] == 0 && queried[3] == 1);
+    reset();
+    owner[0] = owner[1] = 0;
+    CHECK(run(NULL) == RC_OK);
+    CHECK(nowner[0] == 0 && nowner[1] == 0 && nqueries == 3);
+
+    /* a named B: is always queried, second letter or not: DOS's
+     * diskette swap is what was asked for */
+    reset();
+    owner[0] = owner[1] = 0;
+    CHECK(run("B:", NULL) == RC_OK);
+    CHECK(nqueries == 1 && queried[1] == 1 && nowner[1] == 0);
+    CHECK(strcmp(out, HDR ROW("B")) == 0);
+    reset();
+    owner[0] = owner[1] = 0;
+    CHECK(run("-a", "B:", "A:", NULL) == RC_OK);
+    CHECK(strcmp(out, HDR ROW("B") ROW("A")) == 0);
 
     /* explicit operands: exactly those drives, in order, A: included */
     reset();

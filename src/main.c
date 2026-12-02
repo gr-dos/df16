@@ -18,6 +18,7 @@
 static const struct df_ops dos_ops = {
     dos_current_drive,
     dos_drive_count,
+    dos_drive_owner,
     dos_query
 };
 
@@ -36,6 +37,7 @@ static void usage(void)
         "  --           end option processing\n"
         "\n"
         "With no operands, report drives C: onward (A: onward with -a).\n"
+        "With one floppy drive, -a reports it once: B: is the same drive.\n"
         "A path selects its drive only; the path itself is not checked.\n"
         "\n"
         "ERRORLEVEL is 0 on success, 1 if a requested drive could not be\n"

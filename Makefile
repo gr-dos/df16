@@ -84,8 +84,18 @@ build/dos/int24.obj: tests/int24.c src/drives.h src/format.h $(LIBC16) $(TOOLS_E
 	@mkdir -p build/dos
 	$(WATCOM_ENV) && $(CC) $(CFLAGS) -Isrc -fo=$@ tests/int24.c
 
-dostest: df.exe build/int24.exe
-	sh tests/run.sh $(CURDIR)/df.exe $(CURDIR)/build/int24.exe
+# DOS test of the logical drive map call in src/drives.c
+build/owner.exe: build/dos/owner.obj build/dos/drives.obj $(LIBC16) $(TOOLS_ENV)
+	$(WATCOM_ENV) && wlink option quiet, nodefaultlibs format dos name $@ \
+	  file build/dos/owner.obj file build/dos/drives.obj library $(LIBC16)
+
+build/dos/owner.obj: tests/owner.c src/drives.h src/format.h $(LIBC16) $(TOOLS_ENV)
+	@mkdir -p build/dos
+	$(WATCOM_ENV) && $(CC) $(CFLAGS) -Isrc -fo=$@ tests/owner.c
+
+dostest: df.exe build/int24.exe build/owner.exe
+	sh tests/run.sh $(CURDIR)/df.exe $(CURDIR)/build/int24.exe \
+	  $(CURDIR)/build/owner.exe
 
 test: unit dostest
 
